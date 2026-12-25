@@ -175,6 +175,10 @@ and prints whether they match: `verify: ... local == engine`.
 The parts that do not depend on the hardware are tested on the host with
 `mix test`.
 
+### License
+
+Apache-2.0, see [LICENSE](LICENSE).
+
 ---
 
 ## 日本語
@@ -346,3 +350,7 @@ Engine の準備ができると、同じ行を両方で計算し、一致した�
 ### テスト
 
 ハードウェアに依存しない部分は、ホストで `mix test` を実行して試せます。
+
+### ライセンス
+
+Apache-2.0（[LICENSE](LICENSE)）
