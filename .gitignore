@@ -19,6 +19,10 @@ erl_crash.dump
 # Also ignore archive artifacts (built via "mix archive.build").
 *.ez
 
+# 書き込んだ AtomVM に合わせて、zenohex_pico のリリースの ZIP からコピーする
+/avm_deps/
+*.avm
+
 # Ignore package tarball (built via "mix hex.build").
 giocci_julia-*.tar
 
