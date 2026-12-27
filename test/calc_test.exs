@@ -61,13 +61,11 @@ defmodule GiocciJulia.CalcTest do
     end
   end
 
-  test "compute/1 は画素と時間を返し、GenServer としても呼べる" do
-    start_supervised!(Calc)
+  test "compute/1 は画素と時間を返す" do
     req = View.req(View.julia(), 100, 2, 3)
     assert {px, us} = Calc.compute(req)
     assert px == Calc.pixels(req)
     assert is_integer(us) and us >= 0
-    assert {^px, _us} = GenServer.call(Calc, {:compute, req})
   end
 
   test "View: 画面の中央が原点" do

@@ -5,8 +5,8 @@
 ## English
 
 An Elixir app that draws a Julia set on an M5Stack CoreS3 running
-[AtomVM](https://github.com/atomvm/AtomVM). Tap the screen to switch where the
-computation runs, and compare the speed:
+[AtomVM](https://github.com/atomvm/AtomVM). It draws the same picture again and
+again, alternating where the computation runs, so you can compare the speed:
 
 - **LOCAL**: on the CoreS3 itself (AtomVM)
 - **ENGINE**: on a Giocci Engine (BEAM), through
@@ -18,15 +18,17 @@ The same Elixir module (`GiocciJulia.Calc`) runs in both places.
 
 - The app starts drawing on LOCAL right after boot, without waiting for the
   network. The picture is refined from 16×16 pixel blocks down to single pixels.
-- Tap: switch between LOCAL and ENGINE and redraw from the start. This also
-  works while drawing. Taps do not switch until the Engine is ready.
-- If a computation on the Engine fails, the app goes back to LOCAL.
+- A finished picture stays for 5 seconds. Then the app draws the next one,
+  alternating LOCAL and ENGINE. There is nothing to operate.
+- If the Engine is not ready when its turn comes, the app draws on LOCAL.
+- If a computation on the Engine fails, the app redraws from the start on LOCAL
+  and reconnects in the background. ENGINE is used again from its next turn
+  after that.
 
 | On the screen | Meaning |
 | --- | --- |
 | Outer border | orange: drawing, white: finished |
 | Top-left square | green: LOCAL, purple: ENGINE |
-| Small white square | the tap that switched |
 
 ### Results
 
@@ -34,13 +36,13 @@ Time to draw one picture down to single pixels:
 
 | | LOCAL | ENGINE |
 | --- | --- | --- |
-| Total | 84.0 s | 12.1 s |
-| Waiting for results (`calc_ms`) | 79.2 s | 7.5 s |
-| of which computing (`worker_ms`) | 78.3 s | 0.06 s |
-| Sending to the LCD (`lcd_ms`) | 4.5 s | 4.5 s |
+| Total | 65.0 s | 10.5 s |
+| Waiting for results (`calc_ms`) | 60.4 s | 6.5 s |
+| of which computing (`worker_ms`) | 60.2 s | 0.07 s |
+| Sending to the LCD (`lcd_ms`) | 4.4 s | 3.8 s |
 
-ENGINE is about 7 times faster. Measured on 2026-12-25, one run each: CoreS3
-at 160 MHz without PSRAM; zenohd, Relay and Engine on a Mac in the same LAN.
+ENGINE is about 6 times faster. Average of three runs each, measured on
+2026-12-27: CoreS3 at 160 MHz without PSRAM; zenohd, Relay and Engine on a Mac in the same LAN.
 
 Both sides compute 5 rows per request (93 requests per picture), so the number
 of transfers to the LCD is the same.
@@ -50,10 +52,9 @@ of transfers to the LCD is the same.
 1. `GiocciJulia.Net` connects to Wi-Fi, registers with the Giocci Relay, and
    sends the module `GiocciJulia.Calc` to the Engine (`GiocciPico.save_module/2`).
 2. `GiocciJulia.Renderer` asks for 5 rows at a time. `GiocciJulia.Compute` runs
-   the request in another process, so taps are handled while waiting.
-   - LOCAL: calls the GenServer `GiocciJulia.Calc` on the CoreS3
-   - ENGINE: calls `GiocciJulia.Calc.compute/1` on the Engine
-     (`GiocciPico.exec_func/3`)
+   the same function `GiocciJulia.Calc.compute/1` in one of two places:
+   - LOCAL: calls it directly on the CoreS3
+   - ENGINE: has the Engine call it (`GiocciPico.exec_func/3`)
 3. The result is rows of colored pixels that can be sent to the LCD as they are.
 
 | Module | Role |
@@ -63,9 +64,9 @@ of transfers to the LCD is the same.
 | `GiocciJulia.Compute` | Runs a request on LOCAL or ENGINE |
 | `GiocciJulia.Renderer` | Progressive drawing and timing |
 | `GiocciJulia.View` | Mapping between pixels and the complex plane |
-| `GiocciJulia.UI` | Tap handling and markers |
+| `GiocciJulia.UI` | Order of drawing and markers |
 | `GiocciJulia.Net` | Wi-Fi and Giocci connection |
-| `GiocciJulia.Board`, `Lcd`, `Border`, `Touch` | CoreS3 power, LCD, border, touch panel |
+| `GiocciJulia.Board`, `Lcd`, `Border` | CoreS3 power, LCD, border |
 
 ### Requirements
 
@@ -153,7 +154,7 @@ compile time. Without it, the app runs on LOCAL only.
 At 115200 bps, one line per drawing stage:
 
 ```text
-M,frame=2,where=engine,stage=1,reqs=48,calc_ms=3787,worker_ms=44,lcd_ms=1897,stage_ms=5759,total_ms=12136
+M,frame=2,where=engine,stage=1,reqs=48,calc_ms=3397,worker_ms=59,lcd_ms=1609,stage_ms=5068,total_ms=10475
 ```
 
 | Key | Meaning |
@@ -167,8 +168,8 @@ M,frame=2,where=engine,stage=1,reqs=48,calc_ms=3787,worker_ms=44,lcd_ms=1897,sta
 | `lcd_ms` | Sending pixels to the LCD |
 | `stage_ms`, `total_ms` | Time of the stage, and since the drawing started |
 
-When the Engine becomes ready, the app computes the same rows in both places
-and prints whether they match: `verify: ... local == engine`.
+Before the first picture on ENGINE, the app computes the same rows in both
+places and prints whether they match: `verify: ... local == engine`.
 
 ### Tests
 
@@ -184,8 +185,8 @@ Apache-2.0, see [LICENSE](LICENSE).
 ## 日本語
 
 [AtomVM](https://github.com/atomvm/AtomVM) を動かした M5Stack CoreS3 に、
-ジュリア集合を描く Elixir のアプリです。画面をタップすると計算する場所が
-切り替わり、速さを比べられます。
+ジュリア集合を描く Elixir のアプリです。計算する場所を交互に替えながら同じ絵を
+繰り返し描くので、速さを比べられます。
 
 - **LOCAL**：CoreS3 自身（AtomVM）
 - **ENGINE**：[GiocciPlatform](https://github.com/biyooon-ex/giocci_platform) を
@@ -197,15 +198,16 @@ Apache-2.0, see [LICENSE](LICENSE).
 
 - 起動すると、ネットワークを待たずに LOCAL で描き始めます。16×16 画素の
   ブロックから 1 画素まで、だんだん細かくなります。
-- タップすると LOCAL と ENGINE が入れ替わり、最初から描き直します。描いている
-  途中でも切り替えられます。Engine の準備ができるまでは切り替わりません。
-- Engine での計算が失敗すると、LOCAL に戻ります。
+- 描き終わった絵を 5 秒見せたあと、LOCAL と ENGINE で交互に描き続けます。
+  操作は要りません。
+- ENGINE の番に Engine の準備ができていなければ、LOCAL で描きます。
+- Engine での計算が失敗すると、LOCAL で最初から描き直し、その裏でつなぎ直します。
+  つながれば、次の ENGINE の番からまた使います。
 
 | 画面のしるし | 意味 |
 | --- | --- |
 | 外側の枠 | オレンジ：描画中、白：描き終わり |
 | 左上の四角 | 緑：LOCAL、紫：ENGINE |
-| 白い小さな四角 | 切り替えを受け付けたタップの場所 |
 
 ### 測った結果
 
@@ -213,12 +215,12 @@ Apache-2.0, see [LICENSE](LICENSE).
 
 | | LOCAL | ENGINE |
 | --- | --- | --- |
-| 全体 | 84.0 秒 | 12.1 秒 |
-| 結果を待った時間（`calc_ms`） | 79.2 秒 | 7.5 秒 |
-| そのうち計算（`worker_ms`） | 78.3 秒 | 0.06 秒 |
-| LCD への送信（`lcd_ms`） | 4.5 秒 | 4.5 秒 |
+| 全体 | 65.0 秒 | 10.5 秒 |
+| 結果を待った時間（`calc_ms`） | 60.4 秒 | 6.5 秒 |
+| そのうち計算（`worker_ms`） | 60.2 秒 | 0.07 秒 |
+| LCD への送信（`lcd_ms`） | 4.4 秒 | 3.8 秒 |
 
-ENGINE は約 7 倍速くなりました。2026-12-25 に 1 回ずつ測った値です。CoreS3 は
+ENGINE は約 6 倍速くなりました。2026-12-27 に 3 回ずつ測った平均です。CoreS3 は
 160 MHz で PSRAM なし、zenohd と Relay と Engine は同じ LAN の Mac で動かしました。
 
 1 回の依頼はどちらも 5 行（1 枚で 93 回）なので、LCD へ送る回数は同じです。
@@ -227,11 +229,10 @@ ENGINE は約 7 倍速くなりました。2026-12-25 に 1 回ずつ測った�
 
 1. `GiocciJulia.Net` が Wi-Fi につなぎ、Giocci の Relay に登録して、モジュール
    `GiocciJulia.Calc` を Engine に送ります（`GiocciPico.save_module/2`）。
-2. `GiocciJulia.Renderer` が 5 行ずつ計算を頼みます。`GiocciJulia.Compute` が
-   別のプロセスで計算を進めるので、待っている間もタップを受け付けます。
-   - LOCAL：CoreS3 の上の GenServer `GiocciJulia.Calc` を呼ぶ
-   - ENGINE：Engine の上で `GiocciJulia.Calc.compute/1` を呼ぶ
-     （`GiocciPico.exec_func/3`）
+2. `GiocciJulia.Renderer` が 5 行ずつ計算を頼みます。`GiocciJulia.Compute` は、
+   同じ関数 `GiocciJulia.Calc.compute/1` を、どちらかの場所で実行します。
+   - LOCAL：CoreS3 の上で直接呼ぶ
+   - ENGINE：Engine に呼んでもらう（`GiocciPico.exec_func/3`）
 3. 結果は、LCD にそのまま送れる色付きの画素の行で返ります。
 
 | モジュール | 役割 |
@@ -241,9 +242,9 @@ ENGINE は約 7 倍速くなりました。2026-12-25 に 1 回ずつ測った�
 | `GiocciJulia.Compute` | 依頼を LOCAL か ENGINE で計算する |
 | `GiocciJulia.Renderer` | 段階描画と計時 |
 | `GiocciJulia.View` | 画素と複素平面の対応 |
-| `GiocciJulia.UI` | タップの処理と画面のしるし |
+| `GiocciJulia.UI` | 描く順番と画面のしるし |
 | `GiocciJulia.Net` | Wi-Fi と Giocci への接続 |
-| `GiocciJulia.Board`、`Lcd`、`Border`、`Touch` | CoreS3 の電源、LCD、枠、タッチパネル |
+| `GiocciJulia.Board`、`Lcd`、`Border` | CoreS3 の電源、LCD、枠 |
 
 ### 必要なもの
 
@@ -330,7 +331,7 @@ PORT=<port> ZENOHD_CONNECT_ENDPOINT=tcp/<host>:7447 mix flash
 115200 bps で、描画の段階ごとに 1 行出します。
 
 ```text
-M,frame=2,where=engine,stage=1,reqs=48,calc_ms=3787,worker_ms=44,lcd_ms=1897,stage_ms=5759,total_ms=12136
+M,frame=2,where=engine,stage=1,reqs=48,calc_ms=3397,worker_ms=59,lcd_ms=1609,stage_ms=5068,total_ms=10475
 ```
 
 | キー | 意味 |
@@ -344,7 +345,7 @@ M,frame=2,where=engine,stage=1,reqs=48,calc_ms=3787,worker_ms=44,lcd_ms=1897,sta
 | `lcd_ms` | LCD に画素を送った時間 |
 | `stage_ms`、`total_ms` | その段階の時間と、描き始めてからの時間 |
 
-Engine の準備ができると、同じ行を両方で計算し、一致したかを出します
+最初に ENGINE で描く前に、同じ行を両方で計算し、一致したかを出します
 （`verify: ... local == engine`）。
 
 ### テスト

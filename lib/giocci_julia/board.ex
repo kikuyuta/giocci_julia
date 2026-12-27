@@ -6,7 +6,7 @@ defmodule GiocciJulia.Board do
 
     * AXP2101 (0x34) 電源管理 IC。LCD バックライト（DLDO1）などの電源を出す
     * AW9523  (0x58) IO エキスパンダ。LCD / タッチのリセット線を持つ
-    * FT6336U (0x38) タッチパネル（`GiocciJulia.Touch`）
+    * FT6336U (0x38) タッチパネル（使わない）
 
   レジスタ値は M5Unified / M5GFX の CoreS3 向け初期化に合わせている。
   """

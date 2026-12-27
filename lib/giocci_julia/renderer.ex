@@ -10,17 +10,14 @@ defmodule GiocciJulia.Renderer do
   ことで、LCD に送る回数も同じになり、計算を任せた効果だけを比べられる。5 行
   （3200 バイト）なのは、ESP32 が Zenoh で 1 回に受け取れる約 3.9 KB に収めるため。
 
-  結果を待つ間に届いたほかのメッセージ（タップなど）は `ctx.handle` に渡す。
-  `:none` 以外が返ったら、その計算をやめて `{:interrupted, その値}` を返す。
-  計算が `{:error, reason}` を返したら `{:interrupted, {:compute_error, reason}}`。
+  計算が `{:error, reason}` を返したら、描くのをやめてそのまま返す。
 
   ctx:
 
       %{
         where: :local | :engine,          # 計時の行に出す
-        compute: GiocciJulia.Compute の実装モジュール,
-        draw: fn y, rows -> ... end,      # rows（{1 行ぶんの画素, 繰り返す行数} のリスト）を y から描く
-        handle: fn msg -> :none | term end
+        compute: fn req -> ... end,       # req を計算する（GiocciJulia.Compute.run/2）
+        draw: fn y, rows -> ... end       # rows（{1 行ぶんの画素, 繰り返す行数} のリスト）を y から描く
       }
 
   段階ごとに計時の行（`M,` で始まる）をシリアルに出す。
@@ -32,7 +29,7 @@ defmodule GiocciJulia.Renderer do
     * `stage_ms`、`total_ms`: 段階の時間と、描き始めてからの時間
   """
 
-  alias GiocciJulia.{Compute, View}
+  alias GiocciJulia.View
 
   @stages [16, 8, 4, 2, 1]
   @width 320
@@ -59,8 +56,8 @@ defmodule GiocciJulia.Renderer do
 
         stages(rest, view, ctx, frame, t0)
 
-      interrupted ->
-        interrupted
+      error ->
+        error
     end
   end
 
@@ -70,13 +67,12 @@ defmodule GiocciJulia.Renderer do
   defp requests(view, ctx, b, y, sum) do
     rows = min(@rows_per_request, div(@height - y, b))
     t0 = now()
-    job = Compute.start(ctx.compute, View.req(view, y, b, rows))
 
-    case await(job, ctx) do
-      {:ok, {:error, reason}} ->
-        {:interrupted, {:compute_error, reason}}
+    case ctx.compute.(View.req(view, y, b, rows)) do
+      {:error, _reason} = error ->
+        error
 
-      {:ok, {bin, worker_us}} ->
+      {bin, worker_us} ->
         t1 = now()
         ctx.draw.(y, split_rows(bin, b, rows - 1, []))
         t2 = now()
@@ -89,27 +85,6 @@ defmodule GiocciJulia.Renderer do
         }
 
         requests(view, ctx, b, y + rows * b, sum)
-
-      interrupted ->
-        interrupted
-    end
-  end
-
-  # 計算の結果と、タップなどのメッセージを同時に待つ
-  defp await({ref, _pid} = job, ctx) do
-    receive do
-      {:computed, ^ref, result} ->
-        {:ok, result}
-
-      msg ->
-        case ctx.handle.(msg) do
-          :none ->
-            await(job, ctx)
-
-          event ->
-            Compute.cancel(ctx.compute, job)
-            {:interrupted, event}
-        end
     end
   end
 

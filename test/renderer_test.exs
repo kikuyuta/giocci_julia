@@ -1,75 +1,36 @@
 defmodule GiocciJulia.RendererTest do
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import ExUnit.CaptureIO
 
-  alias GiocciJulia.{Calc, CalcSup, Compute, Renderer, View}
+  alias GiocciJulia.{Calc, Compute, Renderer, View}
 
-  defmodule Failing do
-    @behaviour GiocciJulia.Compute
-    @impl true
-    def compute(_req), do: {:error, :boom}
-    @impl true
-    def cancel, do: :ok
-  end
-
-  # 結果がいつまでも出ない計算
-  defmodule Stuck do
-    @behaviour GiocciJulia.Compute
-    @impl true
-    def compute(_req), do: :timer.sleep(:infinity)
-    @impl true
-    def cancel, do: :ok
-  end
-
-  setup do
-    start_supervised!(%{id: CalcSup, start: {CalcSup, :start_link, []}, type: :supervisor})
-    :ok
-  end
-
-  defp ctx(compute, handle \\ fn _msg -> :none end) do
+  # 描いた結果、`draw` に渡された `{y, rows}` のリスト、シリアルへの出力を返す
+  defp render(compute) do
     me = self()
-
-    %{
-      where: :local,
-      compute: compute,
-      draw: fn y, rows -> send(me, {:draw, y, rows}) end,
-      handle: fn
-        # テスト用の記録は、描画中のメッセージとして扱わずに取り分ける
-        {:draw, _, _} = msg ->
-          :erlang.put(:drawn, [msg | :erlang.get(:drawn)])
-          :none
-
-        msg ->
-          handle.(msg)
-      end
-    }
-  end
-
-  defp render(ctx) do
-    :erlang.put(:drawn, [])
-    out = capture_io(fn -> send(self(), {:result, Renderer.render(View.julia(), ctx, 7)}) end)
+    ctx = %{where: :local, compute: compute, draw: fn y, rows -> send(me, {:draw, y, rows}) end}
+    out = capture_io(fn -> send(me, {:result, Renderer.render(View.julia(), ctx, 7)}) end)
     assert_received {:result, result}
-    {result, Enum.reverse(:erlang.get(:drawn)) ++ rest(), out}
+    {result, drawn(), out}
   end
 
-  defp rest do
+  defp drawn do
     receive do
-      {:draw, _, _} = msg -> [msg | rest()]
+      {:draw, y, rows} -> [{y, rows} | drawn()]
     after
       0 -> []
     end
   end
 
   test "各段階で、画面の全部の行を上から順にちょうど 1 回ずつ描く" do
-    {result, drawn, out} = render(ctx(Compute.Local))
+    {result, drawn, out} = render(fn req -> Compute.run(:local, req) end)
     assert result == :done
 
     # 5 行ずつ: 3 + 6 + 12 + 24 + 48 回
     assert length(drawn) == 93
 
     rows =
-      for {:draw, y, rows} <- drawn,
+      for {y, rows} <- drawn,
           {{row, n}, k} <- Enum.with_index(rows),
           do: {y + k * n, n, row}
 
@@ -87,36 +48,20 @@ defmodule GiocciJulia.RendererTest do
              ~r/^M,frame=7,where=local,stage=1,reqs=48,calc_ms=\d+,worker_ms=\d+,lcd_ms=\d+,stage_ms=\d+,total_ms=\d+$/
   end
 
-  test "計算が失敗したら、描画をやめて :compute_error を返す" do
-    assert {{:interrupted, {:compute_error, :boom}}, [], _} = render(ctx(Failing))
+  test "計算が失敗したら、描くのをやめてエラーを返す" do
+    assert {{:error, :boom}, [], _} = render(fn _req -> {:error, :boom} end)
   end
 
-  test "結果を待っている間でも、メッセージで描画をやめられる" do
-    send(self(), :ignored)
-    send(self(), {:tap, {1, 2}})
-
-    handle = fn
-      :ignored -> :none
-      {:tap, xy} -> {:switch, xy}
+  test "途中で失敗したら、そこで描くのをやめる" do
+    # 2 段階目（8 画素）の 2 回目の依頼で失敗させる
+    compute = fn
+      %{stride: 8, y: 40} -> {:error, :boom}
+      req -> Compute.run(:local, req)
     end
 
-    assert {{:interrupted, {:switch, {1, 2}}}, [], _} = render(ctx(Stuck, handle))
-  end
-
-  test "LOCAL の計算をやめるとワーカーが入れ替わり、続けて何度やめても使える" do
-    # 最後まで計算すると長くかかる依頼
-    long = %{View.req(View.julia({0, 0}), 0, 1, 1) | step: 0, origin: {0, 0}, ny: 10_000_000}
-
-    for _ <- 1..10 do
-      before = Process.whereis(Calc)
-      job = Compute.start(Compute.Local, long)
-      Process.sleep(5)
-      assert Compute.cancel(Compute.Local, job) == :ok
-      assert Process.whereis(Calc) != before
-    end
-
-    refute_received {:computed, _, _}
-    assert {px, _us} = Compute.Local.compute(View.req(View.julia(), 0, 16, 1))
-    assert byte_size(px) == 640
+    assert {{:error, :boom}, drawn, out} = render(compute)
+    assert length(drawn) == 4
+    assert out =~ "stage=16,"
+    refute out =~ "stage=8,"
   end
 end

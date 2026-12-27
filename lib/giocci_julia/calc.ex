@@ -1,6 +1,6 @@
 defmodule GiocciJulia.Calc do
   @moduledoc """
-  ジュリア集合の計算ワーカー。z_{n+1} = z_n^2 + c を反復し、色を付けて返す。
+  ジュリア集合の計算。z_{n+1} = z_n^2 + c を反復し、色を付けて返す。
 
   このモジュールは Giocci の Engine（BEAM）に送られ、CoreS3（AtomVM）と Engine の
   両方で同じコードが動く。そのため、必要な関数はすべてこの中に置き、`String`、
@@ -35,8 +35,6 @@ defmodule GiocciJulia.Calc do
   色は、脱出が早い順に 暗い紫 → マゼンタ → 橙 → 黄 → 白。脱出しなかった点は黒。
   """
 
-  @behaviour GenServer
-
   import Bitwise
 
   @shift 12
@@ -55,7 +53,7 @@ defmodule GiocciJulia.Calc do
 
   @doc """
   `req` の点を計算して色を付ける。`{画素の行のバイナリ, かかった時間（µs）}` を返す。
-  Engine では Giocci からこの関数が呼ばれる。
+  CoreS3 でも Engine でも、呼ばれるのはこの関数。
   """
   def compute(req) do
     t0 = :erlang.monotonic_time(:microsecond)
@@ -158,32 +156,4 @@ defmodule GiocciJulia.Calc do
   defp segment(3, t), do: rgb(255, 192 + div(t, 4), t)
 
   defp rgb(r, g, b), do: (r &&& 0xF8) <<< 8 ||| (g &&& 0xFC) <<< 3 ||| b >>> 3
-
-  # --- GenServer（CoreS3 で計算するとき） ---
-  # Engine に送るモジュールを小さくするため、`use GenServer` は使わずに書く。
-
-  @doc false
-  def child_spec(arg) do
-    # 計算の途中でもすぐ止められるように :brutal_kill にする
-    %{id: __MODULE__, start: {__MODULE__, :start_link, [arg]}, shutdown: :brutal_kill}
-  end
-
-  def start_link(arg \\ []) do
-    GenServer.start_link(__MODULE__, arg, name: __MODULE__)
-  end
-
-  @impl true
-  def init(_arg), do: {:ok, %{}}
-
-  @impl true
-  def handle_call({:compute, req}, _from, state) do
-    {:reply, compute(req), state}
-  end
-
-  @impl true
-  def handle_cast(_msg, state), do: {:noreply, state}
-
-  # AtomVM の gen_server は handle_info/2 があるか確かめずに呼ぶ
-  @impl true
-  def handle_info(_msg, state), do: {:noreply, state}
 end

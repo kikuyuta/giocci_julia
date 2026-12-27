@@ -3,10 +3,13 @@ defmodule GiocciJulia.Net do
   Wi-Fi に接続し、GiocciPico（Giocci の AtomVM 用 Client）を起動して、
   計算のモジュール `GiocciJulia.Calc` を Engine に送る。
 
-  接続は別プロセスで行うので、画面とタッチ（`GiocciJulia.UI`）は待たされない。
+  接続は別プロセスで行うので、描画（`GiocciJulia.UI`）は待たされない。
   CoreS3 だけで描き始め、準備ができたら `owner` に `{:net, :ready}` を送る。
   途中の様子は `{:net, {:log, text}}` で送る（spawn したプロセスからの
   `IO.puts` はシリアルに出ないことがあるので、`owner` に出してもらう）。
+
+  Engine での計算に失敗した `owner` から `:reconnect` が届いたら、登録とモジュールの
+  送信をやり直し、できたらまた `{:net, :ready}` を送る。
 
     * Wi-Fi の SSID とパスワードは AtomVM の NVS から読む
     * 接続先の zenohd は、コンパイル時の環境変数 `ZENOHD_CONNECT_ENDPOINT`
@@ -35,7 +38,7 @@ defmodule GiocciJulia.Net do
   @doc "コンパイル時に埋め込んだ zenohd の接続先（無ければ nil）。"
   def endpoint, do: @endpoint
 
-  @doc "接続を別プロセスで始める。すぐに戻る。"
+  @doc "接続を別プロセスで始め、その pid をすぐに返す。"
   def start(owner) do
     spawn(fn -> run(owner) end)
   end
@@ -57,13 +60,16 @@ defmodule GiocciJulia.Net do
     end
 
     # :network.start_link と GiocciPico でリンクしているので、終わらせない
-    idle()
+    idle(owner)
   end
 
-  defp idle do
+  defp idle(owner) do
     receive do
-      _ -> idle()
+      :reconnect -> giocci_loop(owner, 1)
+      _ -> :ok
     end
+
+    idle(owner)
   end
 
   defp giocci_loop(owner, try_no) do
